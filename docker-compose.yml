@@ -1,0 +1,75 @@
+version: "3.8"
+
+services:
+  # ── PostgreSQL ──────────────────────────────────────────────
+  db:
+    image: postgres:15-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB:       smartgov_ai
+      POSTGRES_USER:     postgres
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-securepassword123}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./database.sql:/docker-entrypoint-initdb.d/01_schema.sql   # schema only
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d smartgov_ai"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  # ── FastAPI Backend ─────────────────────────────────────────
+  backend:
+    build: .
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+    environment:
+      DB_HOST:         db
+      DB_NAME:         smartgov_ai
+      DB_USER:         postgres
+      DB_PASSWORD:     ${DB_PASSWORD:-securepassword123}
+      UPLOAD_DIR:      /app/uploads
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-http://localhost:3000}
+    depends_on:
+      db:
+        condition: service_healthy
+    volumes:
+      - ./uploads:/app/uploads
+      - ./models:/app/models
+    command: uvicorn main:app --host 0.0.0.0 --port 8000 --workers 2
+
+  # ── React Frontend ──────────────────────────────────────────
+  frontend:
+    build: ./frontend
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    environment:
+      REACT_APP_API_URL: http://localhost:8000
+    depends_on:
+      - backend
+
+volumes:
+  postgres_data:
+
+# ── HOW TO START (correct commands) ────────────────────────────
+#
+# 1. First-time setup:
+#    docker-compose up -d
+#
+# 2. Seed the database with diverse training data:
+#    docker exec -it smartgov-backend-1 python seed_data.py --rows 10000
+#
+# 3. Train models (after seeding):
+#    docker exec -it smartgov-backend-1 python train_models.py
+#
+# 4. Access services:
+#    API docs  → http://localhost:8000/docs
+#    Frontend  → http://localhost:3000
+#    DB        → localhost:5432 / smartgov_ai
+#
+# NOTE: seed_data.py is a Python script – never run it with `psql -f`.
+#       Only SQL files go through psql.
